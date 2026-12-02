@@ -3,7 +3,6 @@ package com.abdo.gamemode
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.VpnService
 import android.os.Bundle
@@ -21,12 +20,12 @@ class MainActivity : Activity() {
     private lateinit var statusText: TextView
     private lateinit var gameText: TextView
     private lateinit var toggleBtn: Button
-    private var gamePkg: String = DEFAULT_GAME
+    private var gamePkgs: Set<String> = setOf(DEFAULT_GAME)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        gamePkg = getSharedPreferences(PREFS, MODE_PRIVATE)
-            .getString(KEY_GAME, DEFAULT_GAME) ?: DEFAULT_GAME
+        gamePkgs = getSharedPreferences(PREFS, MODE_PRIVATE)
+            .getStringSet(KEY_GAMES, setOf(DEFAULT_GAME)) ?: setOf(DEFAULT_GAME)
         buildUi()
     }
 
@@ -52,7 +51,7 @@ class MainActivity : Activity() {
 
         val desc = TextView(this).apply {
             text = "لما تشغّل وضع اللعب، النت هيتقفل عن كل التطبيقات (واتساب وغيره) " +
-                "وهيفضل شغال للعبة بس — عشان مفيش حاجة تسرق الاتصال ولا تقطّع الماتش. " +
+                "وهيفضل شغال للألعاب اللي اخترتها بس — عشان مفيش حاجة تسرق الاتصال ولا تقطّع الماتش. " +
                 "ولما تقفله كل حاجة بترجع زي ما كانت."
             textSize = 16f
             setPadding(0, 32, 0, 0)
@@ -66,7 +65,7 @@ class MainActivity : Activity() {
         root.addView(gameText)
 
         val changeBtn = Button(this).apply {
-            text = "تغيير اللعبة"
+            text = "اختيار الألعاب"
             setOnClickListener { showAppPicker() }
         }
         root.addView(changeBtn)
@@ -97,18 +96,18 @@ class MainActivity : Activity() {
         refreshUi()
     }
 
-    private fun gameLabel(): String {
+    private fun labelOf(pkg: String): String {
         return try {
-            val info = packageManager.getApplicationInfo(gamePkg, 0)
+            val info = packageManager.getApplicationInfo(pkg, 0)
             packageManager.getApplicationLabel(info).toString()
         } catch (e: Exception) {
-            gamePkg
+            pkg
         }
     }
 
-    private fun gameInstalled(): Boolean {
+    private fun isInstalled(pkg: String): Boolean {
         return try {
-            packageManager.getPackageInfo(gamePkg, 0)
+            packageManager.getPackageInfo(pkg, 0)
             true
         } catch (e: Exception) {
             false
@@ -118,9 +117,11 @@ class MainActivity : Activity() {
     private fun refreshUi() {
         if (!::toggleBtn.isInitialized) return
         val on = GameVpnService.running.get()
-        gameText.text = "اللعبة: ${gameLabel()}"
+        val installed = gamePkgs.filter { isInstalled(it) }
+        gameText.text = if (installed.isEmpty()) "الألعاب المسموحة: لم تختر لعبة مثبّتة بعد"
+        else "الألعاب المسموحة (${installed.size}): " + installed.joinToString("، ") { labelOf(it) }
         toggleBtn.text = if (on) "إيقاف وضع اللعب" else "تشغيل وضع اللعب"
-        statusText.text = if (on) "الحالة: شغال — النت على اللعبة بس"
+        statusText.text = if (on) "الحالة: شغال — النت على ألعابك بس"
         else "الحالة: واقف — النت شغال لكل التطبيقات عادي"
     }
 
@@ -131,8 +132,8 @@ class MainActivity : Activity() {
             Handler(Looper.getMainLooper()).postDelayed({ refreshUi() }, 600)
             return
         }
-        if (!gameInstalled()) {
-            Toast.makeText(this, "اللعبة المختارة مش مثبّتة — اختار لعبتك من «تغيير اللعبة»", Toast.LENGTH_LONG).show()
+        if (gamePkgs.none { isInstalled(it) }) {
+            Toast.makeText(this, "اختار ألعابك الأول من «اختيار الألعاب»", Toast.LENGTH_LONG).show()
             showAppPicker()
             return
         }
@@ -148,7 +149,7 @@ class MainActivity : Activity() {
     private fun startVpn() {
         val intent = Intent(this, GameVpnService::class.java)
             .setAction(GameVpnService.ACTION_START)
-            .putExtra(GameVpnService.EXTRA_GAME_PKG, gamePkg)
+            .putStringArrayListExtra(GameVpnService.EXTRA_GAME_PKGS, ArrayList(gamePkgs))
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
             startForegroundService(intent)
         } else {
@@ -173,28 +174,27 @@ class MainActivity : Activity() {
             .distinct()
             .filter { it != packageName }
             .sorted()
-        val labels = apps.map { pkg ->
-            try {
-                val info = packageManager.getApplicationInfo(pkg, 0)
-                packageManager.getApplicationLabel(info).toString()
-            } catch (e: Exception) {
-                pkg
-            }
-        }.toTypedArray()
+        val labels = apps.map { labelOf(it) }.toTypedArray()
+        val checked = BooleanArray(apps.size) { gamePkgs.contains(apps[it]) }
         AlertDialog.Builder(this)
-            .setTitle("اختار اللعبة")
-            .setItems(labels) { _, which ->
-                gamePkg = apps[which]
-                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_GAME, gamePkg).apply()
+            .setTitle("اختار الألعاب المسموح لها بالنت")
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                checked[which] = isChecked
+            }
+            .setPositiveButton("حفظ") { _, _ ->
+                gamePkgs = apps.filterIndexed { i, _ -> checked[i] }.toSet()
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putStringSet(KEY_GAMES, gamePkgs).apply()
                 refreshUi()
             }
+            .setNegativeButton("إلغاء", null)
             .show()
     }
 
     companion object {
         private const val DEFAULT_GAME = "jp.konami.pesam"
         private const val PREFS = "gm_prefs"
-        private const val KEY_GAME = "game_pkg"
+        private const val KEY_GAMES = "game_pkgs"
         private const val REQ_VPN = 100
     }
 }
