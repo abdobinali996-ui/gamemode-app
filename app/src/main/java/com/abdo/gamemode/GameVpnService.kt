@@ -16,7 +16,7 @@ class GameVpnService : VpnService() {
     companion object {
         const val ACTION_START = "com.abdo.gamemode.START"
         const val ACTION_STOP = "com.abdo.gamemode.STOP"
-        const val EXTRA_GAME_PKG = "game_pkg"
+        const val EXTRA_GAME_PKGS = "game_pkgs"
         val running = AtomicBoolean(false)
     }
 
@@ -30,14 +30,15 @@ class GameVpnService : VpnService() {
                 return START_NOT_STICKY
             }
             ACTION_START -> {
-                val gamePkg = intent.getStringExtra(EXTRA_GAME_PKG) ?: "jp.konami.pesam"
-                startVpn(gamePkg)
+                val gamePkgs = intent.getStringArrayListExtra(EXTRA_GAME_PKGS)
+                    ?: arrayListOf("jp.konami.pesam")
+                startVpn(gamePkgs)
             }
         }
         return START_STICKY
     }
 
-    private fun startVpn(gamePkg: String) {
+    private fun startVpn(gamePkgs: List<String>) {
         if (running.get()) return
         startForeground(1, buildNotification())
         val builder = Builder()
@@ -47,7 +48,8 @@ class GameVpnService : VpnService() {
             .addRoute("0.0.0.0", 0)
             .addRoute("::", 0)
             .setMtu(1500)
-        for (pkg in listOf(gamePkg, "com.google.android.gms", "com.android.vending", packageName)) {
+        val allowed = gamePkgs + listOf("com.google.android.gms", "com.android.vending", packageName)
+        for (pkg in allowed) {
             try {
                 builder.addDisallowedApplication(pkg)
             } catch (e: Exception) {
@@ -87,7 +89,7 @@ class GameVpnService : VpnService() {
         val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             Notification.Builder(this, channelId) else Notification.Builder(this)
         return b.setContentTitle("وضع اللعب شغال")
-            .setContentText("النت مقفول عن كل التطبيقات إلا اللعبة")
+            .setContentText("النت مقفول عن كل التطبيقات إلا ألعابك")
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setContentIntent(openIntent)
             .setOngoing(true)
